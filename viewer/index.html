@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Southern Patagonian Icefield — 2022 Terrain + Elevation-Change Residual</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: #060a10;
+    font-family: 'IBM Plex Mono', 'SF Mono', Menlo, monospace;
+  }
+  canvas { display: block; }
+
+  #hud {
+    position: fixed;
+    top: 20px;
+    left: 20px;
+    color: #cfe3ec;
+    font-size: 12px;
+    line-height: 1.7;
+    letter-spacing: 0.02em;
+    background: rgba(6, 10, 16, 0.55);
+    border: 1px solid rgba(125, 211, 232, 0.15);
+    border-radius: 2px;
+    padding: 14px 18px;
+    backdrop-filter: blur(6px);
+    pointer-events: none;
+  }
+  #hud .title {
+    color: #7dd3e8;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+  #hud .row { color: #7a8fa0; }
+  #hud .row b { color: #dce9ee; font-weight: 500; }
+
+  #legend {
+    position: fixed;
+    bottom: 24px;
+    left: 20px;
+    color: #7a8fa0;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+  }
+  #legend .bar {
+    width: 220px;
+    height: 8px;
+    margin-top: 6px;
+    background: linear-gradient(to right, #3a6fd9, #dce9ee, #d94f3a);
+    border-radius: 1px;
+  }
+  #legend .scale {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 4px;
+    width: 220px;
+  }
+
+  #loading {
+    position: fixed;
+    inset: 0;
+    background: #060a10;
+    color: #7dd3e8;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    z-index: 10;
+  }
+</style>
+</head>
+<body>
+
+<div id="loading">Loading mesh&hellip;</div>
+
+<div id="hud">
+  <div class="title">Southern Patagonian Icefield</div>
+  <div class="row">year <b>2022</b> &middot; DEM terrain + residual color overlay</div>
+  <div class="row" id="stat-verts">vertices &mdash;</div>
+  <div class="row" id="stat-tris">triangles &mdash;</div>
+  <div class="row" id="stat-elev">elevation &mdash;</div>
+  <div class="row" id="stat-exag">exaggeration &mdash;</div>
+  <div class="row" style="margin-top:8px; color:#4d6472;">drag orbit &middot; scroll zoom &middot; right-drag pan</div>
+</div>
+
+<div id="legend">
+  <div>elevation-change residual (m), clipped at colormap range</div>
+  <div class="bar"></div>
+  <div class="scale" id="legend-scale"><span>&mdash;</span><span>0</span><span>&mdash;</span></div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.165.0/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+async function loadBinaryFloat32(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
+  return new Float32Array(await res.arrayBuffer());
+}
+async function loadBinaryUint32(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
+  return new Uint32Array(await res.arrayBuffer());
+}
+
+async function init() {
+  const meta = await (await fetch("../data/mesh_meta.json")).json();
+
+  // NOTE: vertical exaggeration and vertex colors are now precomputed in
+  // Python (build_terrain_mesh.py) and baked directly into positions.bin /
+  // colors.bin. No per-vertex JS computation needed anymore — height is
+  // real DEM elevation (already exaggerated), color is the kriged residual
+  // (already mapped through the diverging colormap), and they're
+  // independent quantities.
+  const [positions, colors, indices] = await Promise.all([
+    loadBinaryFloat32("../data/positions.bin"),
+    loadBinaryFloat32("../data/colors.bin"),
+    loadBinaryUint32("../data/indices.bin"),
+  ]);
+
+  // ICESat-2 overlay (Phase 3) — optional: falls back gracefully if
+  // build_icesat2_overlay.py hasn't been run yet.
+  let icesat2Positions = null, icesat2Colors = null, icesat2Meta = null;
+  try {
+    [icesat2Positions, icesat2Colors, icesat2Meta] = await Promise.all([
+      loadBinaryFloat32("../data/icesat2_positions.bin"),
+      loadBinaryFloat32("../data/icesat2_colors.bin"),
+      (await fetch("../data/icesat2_meta.json")).json(),
+    ]);
+  } catch (e) {
+    console.warn("ICESat-2 overlay not found — run build_icesat2_overlay.py to add it.", e);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.85,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+    flatShading: false,
+  });
+
+  const mesh = new THREE.Mesh(geometry, material);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x060a10);
+  const r = mesh.geometry.boundingSphere.radius;
+  scene.fog = new THREE.Fog(0x060a10, 1, r * 3);
+  scene.add(mesh);
+
+  // ICESat-2 overlay as a point cloud, toggleable with the 'I' key
+  let icesat2Points = null;
+  if (icesat2Positions && icesat2Colors) {
+    const icesat2Geo = new THREE.BufferGeometry();
+    icesat2Geo.setAttribute("position", new THREE.BufferAttribute(icesat2Positions, 3));
+    icesat2Geo.setAttribute("color", new THREE.BufferAttribute(icesat2Colors, 3));
+    const icesat2Material = new THREE.PointsMaterial({
+      size: r * 0.0015,
+      vertexColors: true,
+      sizeAttenuation: true,
+    });
+    icesat2Points = new THREE.Points(icesat2Geo, icesat2Material);
+    scene.add(icesat2Points);
+
+    window.addEventListener("keydown", (ev) => {
+      if (ev.key.toLowerCase() === "i") {
+        icesat2Points.visible = !icesat2Points.visible;
+      }
+    });
+  }
+
+  // Lago Grey viewpoint: fall back to mesh centroid (0,0,0) with a console
+  // warning if compute_lago_grey_local.py hasn't been run yet.
+  const lg = meta.lago_grey_local;
+  const target = lg
+    ? new THREE.Vector3(lg.x, lg.y, lg.z)
+    : new THREE.Vector3(0, 0, 0);
+  if (!lg) {
+    console.warn("mesh_meta.json has no lago_grey_local — run compute_lago_grey_local.py. Falling back to mesh center.");
+  } else {
+    const markerGeo = new THREE.SphereGeometry(r * 0.008, 16, 16);
+    const markerMat = new THREE.MeshBasicMaterial({ color: 0x7dd3e8 });
+    const marker = new THREE.Mesh(markerGeo, markerMat);
+    marker.position.copy(target);
+    scene.add(marker);
+  }
+
+  scene.add(new THREE.AmbientLight(0x8fb3c7, 0.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+  sun.position.set(1, 1.2, 0.6);
+  scene.add(sun);
+  const fill = new THREE.DirectionalLight(0x7dd3e8, 0.3);
+  fill.position.set(-1, 0.4, -0.6);
+  scene.add(fill);
+
+  const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1, 500000);
+  // Offset camera from the target: pulled back and up, as if arriving from
+  // the lake looking north into the icefield. Tune the multipliers below
+  // if the initial framing needs adjustment once you see it.
+  camera.position.set(
+    target.x + r * 0.15,
+    target.y + r * 0.08,
+    target.z + r * 0.25
+  );
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  document.body.appendChild(renderer.domElement);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.copy(target);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.minDistance = r * 0.02;
+  controls.maxDistance = r * 3;
+  controls.update();
+
+  window.addEventListener("resize", () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  document.getElementById("stat-verts").innerHTML = `vertices <b>${meta.vertex_count.toLocaleString()}</b>`;
+  document.getElementById("stat-tris").innerHTML = `triangles <b>${meta.triangle_count.toLocaleString()}</b>`;
+  document.getElementById("stat-elev").innerHTML =
+    `elevation <b>${meta.elevation_range_m[0].toFixed(0)} to ${meta.elevation_range_m[1].toFixed(0)} m</b>`;
+  document.getElementById("stat-exag").innerHTML =
+    `vertical exaggeration <b>${meta.vertical_exaggeration}&times;</b>`;
+  document.getElementById("legend-scale").innerHTML =
+    `<span>-${meta.residual_color_range_m.toFixed(0)}</span><span>0</span><span>+${meta.residual_color_range_m.toFixed(0)}</span>`;
+
+  if (icesat2Meta) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `ICESat-2 pts <b>${icesat2Meta.point_count.toLocaleString()}</b> &middot; <span style="color:#4d6472">'i' to toggle</span>`;
+    document.getElementById("hud").appendChild(row);
+  }
+
+  document.getElementById("loading").style.display = "none";
+
+  function animate() {
+    requestAnimationFrame(animate);
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  animate();
+}
+
+init().catch(err => {
+  document.getElementById("loading").textContent = "Failed to load: " + err.message;
+  console.error(err);
+});
+</script>
+</body>
+</html>

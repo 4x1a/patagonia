@@ -1,0 +1,27 @@
+# Large source/derived data — regenerate via scripts/, don't version in git
+data/spi_full_dem_utm.tif
+data/dem_resampled_100m.npy
+data/residual_grid.npy
+data/residual_grid_northup.npy
+data/positions.bin
+data/colors.bin
+data/indices.bin
+data/context_positions.bin
+data/context_colors.bin
+data/context_indices.bin
+data/icesat2_positions.bin
+data/icesat2_colors.bin
+
+# Superseded ICESat-2 intermediates (kept rgi_binned_clean_2022.parquet only)
+data/atl06_data_2022/points_2022_precap.parquet
+data/atl06_data_2022/points_on_ice_2022.parquet
+data/atl06_data_2022/binned_clean_2022.parquet
+
+# Large HPC pipeline output — back up separately, not in git
+data/merged_kriging_results.parquet
+
+# Secrets
+viewer/cesium-config.js
+
+# macOS
+.DS_Store
