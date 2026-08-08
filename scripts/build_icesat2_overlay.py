@@ -8,7 +8,7 @@ Run from patagonia-viz/scripts/ with patagonia-viz env active:
     python build_icesat2_overlay.py
 
 Expects:
-    ../data/atl06_data_2022/rgi_binned_clean_2022.parquet
+    ../data/rgi_binned_clean_2022.parquet
     ../data/dem_resampled_100m.npy
     ../data/grid_meta.json
     ../data/mesh_meta.json   (for center_utm + vertical_exaggeration)
@@ -39,7 +39,7 @@ OUT_META = DATA_DIR / "icesat2_meta.json"
 
 COLOR_RANGE = 25.0  # match terrain mesh's residual color range for visual consistency
 HOVER_OFFSET_M = 8.0  # meters above terrain surface, pre-exaggeration, to avoid z-fighting
-COLORMAP_NAME = "RdBu_r"
+COLORMAP_NAME = "RdBu"  # red=negative(loss), blue=positive(growth) — matches terrain mesh
 
 
 def main():

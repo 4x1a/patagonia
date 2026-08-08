@@ -42,9 +42,9 @@ OUT_INDICES = DATA_DIR / "indices.bin"
 OUT_COLORS = DATA_DIR / "colors.bin"
 OUT_MESH_META = DATA_DIR / "mesh_meta.json"
 
-VERTICAL_EXAGGERATION = 2.0
-RESIDUAL_COLOR_RANGE = 50.0  # +/- meters mapped to full colormap range
-COLORMAP_NAME = "RdBu_r"  # matches earlier blue=loss, red=gain scheme
+VERTICAL_EXAGGERATION = 5.0
+RESIDUAL_COLOR_RANGE = 25.0  # +/- meters mapped to full colormap range
+COLORMAP_NAME = "RdBu"  # red=negative(loss), blue=positive(growth)
 
 
 def main():

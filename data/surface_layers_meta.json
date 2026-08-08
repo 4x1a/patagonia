@@ -1,0 +1,18 @@
+{
+  "vertex_count": 1879176,
+  "vertical_exaggeration": 5.0,
+  "colormap": "Blues_r",
+  "shared_elevation_range_m": [
+    -72.32352447509766,
+    3579.064453125
+  ],
+  "dem_elevation_range_m": [
+    -3.6112475395202637,
+    3568.97607421875
+  ],
+  "reconstructed_elevation_range_m": [
+    -72.32352447509766,
+    3579.064453125
+  ],
+  "note": "colors_dem_elevation.bin and colors_reconstructed_elevation.bin both use shared_elevation_range_m as their normalization range (absolute meters), not their own individual min/max, so colors are directly comparable between the two layers. dem_elevation_range_m / reconstructed_elevation_range_m are the actual data ranges, kept for reference/legend labeling. Shares indices.bin and vertex ordering with build_terrain_mesh.py's output \u2014 do not regenerate one without the other, or vertex correspondence breaks."
+}

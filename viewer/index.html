@@ -50,7 +50,6 @@
     width: 220px;
     height: 8px;
     margin-top: 6px;
-    background: linear-gradient(to right, #3a6fd9, #dce9ee, #d94f3a);
     border-radius: 1px;
   }
   #legend .scale {
@@ -73,25 +72,40 @@
     text-transform: uppercase;
     z-index: 10;
   }
+
+  #layer-loading {
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    color: #7dd3e8;
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    background: rgba(6, 10, 16, 0.7);
+    padding: 8px 14px;
+    border-radius: 2px;
+    display: none;
+  }
 </style>
 </head>
 <body>
 
 <div id="loading">Loading mesh&hellip;</div>
+<div id="layer-loading">Loading layer&hellip;</div>
 
 <div id="hud">
   <div class="title">Southern Patagonian Icefield</div>
-  <div class="row">year <b>2022</b> &middot; DEM terrain + residual color overlay</div>
+  <div class="row" id="stat-layer">year <b>2022</b> &middot; residual field</div>
   <div class="row" id="stat-verts">vertices &mdash;</div>
   <div class="row" id="stat-tris">triangles &mdash;</div>
-  <div class="row" id="stat-elev">elevation &mdash;</div>
   <div class="row" id="stat-exag">exaggeration &mdash;</div>
-  <div class="row" style="margin-top:8px; color:#4d6472;">drag orbit &middot; scroll zoom &middot; right-drag pan</div>
+  <div class="row" id="icesat2-row" style="color:#4d6472">ICESat-2: press 'i' to load</div>
+  <div class="row" style="margin-top:8px; color:#4d6472">drag orbit &middot; scroll zoom &middot; right-drag pan &middot; 'l' cycle layer &middot; 'i' toggle ICESat-2</div>
 </div>
 
 <div id="legend">
-  <div>elevation-change residual (m), clipped at colormap range</div>
-  <div class="bar"></div>
+  <div id="legend-label">elevation-change residual (m), clipped at colormap range</div>
+  <div class="bar" id="legend-bar" style="background: linear-gradient(to right, #d94f3a, #dce9ee, #3a6fd9);"></div>
   <div class="scale" id="legend-scale"><span>&mdash;</span><span>0</span><span>&mdash;</span></div>
 </div>
 
@@ -118,38 +132,52 @@ async function loadBinaryUint32(url) {
   if (!res.ok) throw new Error(`Failed to fetch ${url}: ${res.status}`);
   return new Uint32Array(await res.arrayBuffer());
 }
+async function loadJSON(url) {
+  return (await fetch(url)).json();
+}
+
+// Elevation colormap legend approximation (matplotlib's gist_earth runs
+// dark blue-green -> green -> tan -> white; this is a rough CSS stand-in,
+// not a pixel-exact reproduction).
+const ELEVATION_LEGEND_GRADIENT = "linear-gradient(to right, #08306b, #6baed6, #ffffff)";
+const RESIDUAL_LEGEND_GRADIENT = "linear-gradient(to right, #d94f3a, #dce9ee, #3a6fd9)";
 
 async function init() {
-  const meta = await (await fetch("../data/mesh_meta.json")).json();
+  const meta = await loadJSON("../data/mesh_meta.json");
 
-  // NOTE: vertical exaggeration and vertex colors are now precomputed in
-  // Python (build_terrain_mesh.py) and baked directly into positions.bin /
-  // colors.bin. No per-vertex JS computation needed anymore — height is
-  // real DEM elevation (already exaggerated), color is the kriged residual
-  // (already mapped through the diverging colormap), and they're
-  // independent quantities.
-  const [positions, colors, indices] = await Promise.all([
+  // Eagerly load only what's needed for the default view (residual field,
+  // matching the original experience). Everything else — the two other
+  // surface layer variants, and the ICESat-2 overlay — loads lazily on
+  // first use, to keep initial page weight down on slower connections/phones.
+  const [positionsDem, colorsResidual, indices] = await Promise.all([
     loadBinaryFloat32("../data/positions.bin"),
     loadBinaryFloat32("../data/colors.bin"),
     loadBinaryUint32("../data/indices.bin"),
   ]);
 
-  // ICESat-2 overlay (Phase 3) — optional: falls back gracefully if
-  // build_icesat2_overlay.py hasn't been run yet.
-  let icesat2Positions = null, icesat2Colors = null, icesat2Meta = null;
+  let surfaceLayersMeta = null;
   try {
-    [icesat2Positions, icesat2Colors, icesat2Meta] = await Promise.all([
-      loadBinaryFloat32("../data/icesat2_positions.bin"),
-      loadBinaryFloat32("../data/icesat2_colors.bin"),
-      (await fetch("../data/icesat2_meta.json")).json(),
+    surfaceLayersMeta = await loadJSON("../data/surface_layers_meta.json");
+  } catch (e) {
+    console.warn("surface_layers_meta.json not found — run build_surface_layers.py for the DEM/reconstructed layers.", e);
+  }
+
+  // Background context terrain (surrounding peaks) — optional, falls back
+  // gracefully if build_context_terrain.py hasn't been run yet.
+  let contextPositions = null, contextColors = null, contextIndices = null;
+  try {
+    [contextPositions, contextColors, contextIndices] = await Promise.all([
+      loadBinaryFloat32("../data/context_positions.bin"),
+      loadBinaryFloat32("../data/context_colors.bin"),
+      loadBinaryUint32("../data/context_indices.bin"),
     ]);
   } catch (e) {
-    console.warn("ICESat-2 overlay not found — run build_icesat2_overlay.py to add it.", e);
+    console.warn("Context terrain not found — run build_context_terrain.py to add background peaks.", e);
   }
 
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute("position", new THREE.BufferAttribute(positionsDem, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colorsResidual, 3));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
@@ -170,26 +198,154 @@ async function init() {
   scene.fog = new THREE.Fog(0x060a10, 1, r * 3);
   scene.add(mesh);
 
-  // ICESat-2 overlay as a point cloud, toggleable with the 'I' key
-  let icesat2Points = null;
-  if (icesat2Positions && icesat2Colors) {
-    const icesat2Geo = new THREE.BufferGeometry();
-    icesat2Geo.setAttribute("position", new THREE.BufferAttribute(icesat2Positions, 3));
-    icesat2Geo.setAttribute("color", new THREE.BufferAttribute(icesat2Colors, 3));
-    const icesat2Material = new THREE.PointsMaterial({
-      size: r * 0.0015,
-      vertexColors: true,
-      sizeAttenuation: true,
-    });
-    icesat2Points = new THREE.Points(icesat2Geo, icesat2Material);
-    scene.add(icesat2Points);
+  // --- Surface layer cycling: Residual field / Baseline DEM / Reconstructed surface ---
+  // positionsDem + colorsResidual are already loaded above (default layer).
+  // Everything else fetches lazily on first switch, then stays cached.
+  const layers = [
+    {
+      key: "residual", label: "residual field",
+      positions: positionsDem, positionsUrl: null, // already loaded
+      colors: colorsResidual, colorsUrl: null,
+      legend: "elevation-change residual (m), clipped at colormap range",
+      legendGradient: RESIDUAL_LEGEND_GRADIENT,
+      scaleFn: () => [`-${meta.residual_color_range_m.toFixed(0)}`, "0", `+${meta.residual_color_range_m.toFixed(0)}`],
+    },
+    {
+      key: "dem", label: "baseline DEM (elevation)",
+      positions: positionsDem, positionsUrl: null, // shares the same height as residual layer
+      colors: null, colorsUrl: "../data/colors_dem_elevation.bin",
+      legend: "baseline DEM elevation (m), absolute scale shared with reconstructed layer",
+      legendGradient: ELEVATION_LEGEND_GRADIENT,
+      scaleFn: () => surfaceLayersMeta
+        ? [surfaceLayersMeta.shared_elevation_range_m[0].toFixed(0), "", surfaceLayersMeta.shared_elevation_range_m[1].toFixed(0)]
+        : ["\u2014", "", "\u2014"],
+    },
+    {
+      key: "reconstructed", label: "reconstructed 2022 surface (elevation)",
+      positions: null, positionsUrl: "../data/positions_reconstructed.bin",
+      colors: null, colorsUrl: "../data/colors_reconstructed_elevation.bin",
+      legend: "reconstructed surface elevation (m), absolute scale shared with baseline DEM layer",
+      legendGradient: ELEVATION_LEGEND_GRADIENT,
+      scaleFn: () => surfaceLayersMeta
+        ? [surfaceLayersMeta.shared_elevation_range_m[0].toFixed(0), "", surfaceLayersMeta.shared_elevation_range_m[1].toFixed(0)]
+        : ["\u2014", "", "\u2014"],
+    },
+  ];
+  let currentLayerIndex = 0;
+  let layerSwitching = false;
 
-    window.addEventListener("keydown", (ev) => {
-      if (ev.key.toLowerCase() === "i") {
-        icesat2Points.visible = !icesat2Points.visible;
-      }
-    });
+  function applyLegend(layer) {
+    document.getElementById("legend-label").textContent = layer.legend;
+    document.getElementById("legend-bar").style.background = layer.legendGradient;
+    const [lo, mid, hi] = layer.scaleFn();
+    document.getElementById("legend-scale").innerHTML = `<span>${lo}</span><span>${mid}</span><span>${hi}</span>`;
   }
+
+  function applyLayerToMesh(layer) {
+    geometry.setAttribute("position", new THREE.BufferAttribute(layer.positions, 3));
+    geometry.setAttribute("color", new THREE.BufferAttribute(layer.colors, 3));
+    geometry.attributes.position.needsUpdate = true;
+    geometry.attributes.color.needsUpdate = true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    document.getElementById("stat-layer").innerHTML = `year <b>2022</b> &middot; ${layer.label}`;
+    applyLegend(layer);
+  }
+
+  async function switchToLayer(index) {
+    if (layerSwitching) return;
+    const layer = layers[index];
+    if (!layer.positions || !layer.colors) {
+      layerSwitching = true;
+      document.getElementById("layer-loading").style.display = "block";
+      try {
+        if (!layer.positions) layer.positions = await loadBinaryFloat32(layer.positionsUrl);
+        if (!layer.colors) layer.colors = await loadBinaryFloat32(layer.colorsUrl);
+      } catch (e) {
+        console.error(`Failed to load layer "${layer.key}" — did you run build_surface_layers.py?`, e);
+        layerSwitching = false;
+        document.getElementById("layer-loading").style.display = "none";
+        return;
+      }
+      layerSwitching = false;
+      document.getElementById("layer-loading").style.display = "none";
+    }
+    currentLayerIndex = index;
+    applyLayerToMesh(layer);
+  }
+
+  applyLegend(layers[0]); // initial legend matches the eagerly-loaded default
+
+  // Background context terrain (surrounding peaks, elevation-colored)
+  if (contextPositions && contextColors && contextIndices) {
+    const contextGeo = new THREE.BufferGeometry();
+    contextGeo.setAttribute("position", new THREE.BufferAttribute(contextPositions, 3));
+    contextGeo.setAttribute("color", new THREE.BufferAttribute(contextColors, 3));
+    contextGeo.setIndex(new THREE.BufferAttribute(contextIndices, 1));
+    contextGeo.computeVertexNormals();
+    const contextMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.95,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+      flatShading: false,
+    });
+    const contextMesh = new THREE.Mesh(contextGeo, contextMaterial);
+    scene.add(contextMesh);
+  }
+
+  // --- ICESat-2 overlay: lazy-loaded on first 'i' press ---
+  let icesat2Points = null;
+  let icesat2Loading = false;
+  let icesat2Loaded = false;
+
+  async function toggleIcesat2() {
+    if (icesat2Loading) return;
+    if (!icesat2Loaded) {
+      icesat2Loading = true;
+      document.getElementById("layer-loading").style.display = "block";
+      try {
+        const [icesat2Positions, icesat2Colors, icesat2Meta] = await Promise.all([
+          loadBinaryFloat32("../data/icesat2_positions.bin"),
+          loadBinaryFloat32("../data/icesat2_colors.bin"),
+          loadJSON("../data/icesat2_meta.json"),
+        ]);
+        const icesat2Geo = new THREE.BufferGeometry();
+        icesat2Geo.setAttribute("position", new THREE.BufferAttribute(icesat2Positions, 3));
+        icesat2Geo.setAttribute("color", new THREE.BufferAttribute(icesat2Colors, 3));
+        const icesat2Material = new THREE.PointsMaterial({
+          size: r * 0.0015,
+          vertexColors: true,
+          sizeAttenuation: true,
+        });
+        icesat2Points = new THREE.Points(icesat2Geo, icesat2Material);
+        scene.add(icesat2Points);
+        icesat2Loaded = true;
+        document.getElementById("icesat2-row").innerHTML =
+          `ICESat-2 pts <b>${icesat2Meta.point_count.toLocaleString()}</b> &middot; <span style="color:#4d6472">'i' to toggle</span>`;
+      } catch (e) {
+        console.warn("ICESat-2 overlay not found — run build_icesat2_overlay.py to add it.", e);
+        document.getElementById("icesat2-row").textContent = "ICESat-2: not available";
+        icesat2Loading = false;
+        document.getElementById("layer-loading").style.display = "none";
+        return;
+      }
+      icesat2Loading = false;
+      document.getElementById("layer-loading").style.display = "none";
+    } else {
+      icesat2Points.visible = !icesat2Points.visible;
+    }
+  }
+
+  window.addEventListener("keydown", (ev) => {
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return; // avoid OS/browser shortcut conflicts
+    const key = ev.key.toLowerCase();
+    if (key === "i") {
+      toggleIcesat2();
+    } else if (key === "l") {
+      switchToLayer((currentLayerIndex + 1) % layers.length);
+    }
+  });
 
   // Lago Grey viewpoint: fall back to mesh centroid (0,0,0) with a console
   // warning if compute_lago_grey_local.py hasn't been run yet.
@@ -216,9 +372,6 @@ async function init() {
   scene.add(fill);
 
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1, 500000);
-  // Offset camera from the target: pulled back and up, as if arriving from
-  // the lake looking north into the icefield. Tune the multipliers below
-  // if the initial framing needs adjustment once you see it.
   camera.position.set(
     target.x + r * 0.15,
     target.y + r * 0.08,
@@ -246,19 +399,8 @@ async function init() {
 
   document.getElementById("stat-verts").innerHTML = `vertices <b>${meta.vertex_count.toLocaleString()}</b>`;
   document.getElementById("stat-tris").innerHTML = `triangles <b>${meta.triangle_count.toLocaleString()}</b>`;
-  document.getElementById("stat-elev").innerHTML =
-    `elevation <b>${meta.elevation_range_m[0].toFixed(0)} to ${meta.elevation_range_m[1].toFixed(0)} m</b>`;
   document.getElementById("stat-exag").innerHTML =
     `vertical exaggeration <b>${meta.vertical_exaggeration}&times;</b>`;
-  document.getElementById("legend-scale").innerHTML =
-    `<span>-${meta.residual_color_range_m.toFixed(0)}</span><span>0</span><span>+${meta.residual_color_range_m.toFixed(0)}</span>`;
-
-  if (icesat2Meta) {
-    const row = document.createElement("div");
-    row.className = "row";
-    row.innerHTML = `ICESat-2 pts <b>${icesat2Meta.point_count.toLocaleString()}</b> &middot; <span style="color:#4d6472">'i' to toggle</span>`;
-    document.getElementById("hud").appendChild(row);
-  }
 
   document.getElementById("loading").style.display = "none";
 

@@ -1,9 +1,9 @@
 {
   "vertex_count": 1879176,
   "triangle_count": 3706052,
-  "vertical_exaggeration": 2.0,
-  "residual_color_range_m": 50.0,
-  "colormap": "RdBu_r",
+  "vertical_exaggeration": 5.0,
+  "residual_color_range_m": 25.0,
+  "colormap": "RdBu",
   "coordinate_convention": {
     "local_x": "easting - center_x (meters east of grid center)",
     "local_y": "elevation_m * vertical_exaggeration (up)",

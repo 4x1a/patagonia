@@ -1,0 +1,12 @@
+{
+  "vertex_count": 1430950,
+  "triangle_count": 2830336,
+  "resolution_m": 200,
+  "margin_m": 20000,
+  "vertical_exaggeration": 2.0,
+  "colormap": "gist_earth",
+  "elevation_range_m": [
+    -0.10503144562244415,
+    2209.2392578125
+  ]
+}
